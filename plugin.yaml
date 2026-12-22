@@ -4,7 +4,7 @@ description: 集中管理 QQ、QQ 官方机器人、KOOK、飞书、Telegram、D
 version: 0.1.2
 apiVersion: "1.0.0"
 depends: [web, tools]
-optionalDepends: [omni]
+optionalDepends: [omni, imageSafety]
 sub: [qq, qqofficial, kook, feishu, telegram, discord]
 console:
   groupChildren: true

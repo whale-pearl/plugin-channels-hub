@@ -9,6 +9,7 @@ import {
   type ChannelPolicy,
   type GroupSession,
   type HubMediaSettings,
+  type NsfwPolicy,
   type Permission,
   type TtsMode,
 } from "../shared/contract.ts";
@@ -51,6 +52,7 @@ export const DEFAULT_POLICY: ChannelPolicy = {
   longReplyToImage: false,
   longReplyToImageThreshold: 300,
   longReplyToImageKeepText: false,
+  nsfwPolicy: "deny",
   allowUsers: [],
   allowGroups: [],
   denyUsers: [],
@@ -205,6 +207,7 @@ export function sanitizePolicy(raw: unknown, fallback: ChannelPolicy = DEFAULT_P
     longReplyToImage: flag(source.longReplyToImage, fallback.longReplyToImage),
     longReplyToImageThreshold: whole(source.longReplyToImageThreshold, fallback.longReplyToImageThreshold, 50, 5000),
     longReplyToImageKeepText: flag(source.longReplyToImageKeepText, fallback.longReplyToImageKeepText),
+    nsfwPolicy: (source.nsfwPolicy === "allow" || source.nsfwPolicy === "mark" || source.nsfwPolicy === "deny" ? source.nsfwPolicy : fallback.nsfwPolicy) as NsfwPolicy,
     allowUsers: listOrAlias(source.allowUsers, whitelistField(source, "users"), fallback.allowUsers, (list) => textList(list)),
     allowGroups: listOrAlias(source.allowGroups, whitelistField(source, "groups"), fallback.allowGroups, (list) => textList(list)),
     denyUsers: listOrAlias(source.denyUsers, blacklistField(source, "users"), fallback.denyUsers, (list) => textList(list)),

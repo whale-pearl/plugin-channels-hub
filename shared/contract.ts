@@ -38,6 +38,7 @@ export function adapterIdFor(channel: ChannelId): string {
 export type Permission = "off" | "ask" | "full";
 export type GroupSession = "member" | "group";
 export type TtsMode = "off" | "voice_only" | "voice_and_text" | "auto";
+export type NsfwPolicy = "deny" | "allow" | "mark";
 
 export type HubMediaSettings = {
   /** 收到音频附件时调用 ASR（需要语音插件提供 transcribe 服务）。 */
@@ -88,6 +89,8 @@ export type ChannelPolicy = {
   longReplyToImageThreshold: number;
   /** 转成图片后是否同时发送文字版：false 只发图片，true 图片与文字都发。 */
   longReplyToImageKeepText: boolean;
+  /** 公共渠道图片策略：deny=公共渠道禁止 NSFW；allow=平台允许 NSFW；mark=允许但需敏感标记（渠道不支持标记时按拒绝处理）。 */
+  nsfwPolicy: NsfwPolicy;
   allowUsers: string[];
   allowGroups: string[];
   denyUsers: string[];

@@ -126,6 +126,28 @@ export function formatHistory(entries: HistoryEntry[]): string {
   ].join("\n");
 }
 
+export type HubImageSafetyDecision = {
+  allowed: boolean;
+  reason?: string;
+  requiresSensitiveMark?: boolean;
+  target?: "public" | "private";
+  nsfwPolicy?: "allow" | "deny" | "mark";
+};
+
+/** 内核图片安全服务（ctx.get("imageSafety", false)）的最小结构。 */
+export type HubImageSafety = {
+  checkOutbound(input: {
+    bytes: Uint8Array;
+    mimeType?: string;
+    peer?: string;
+    channel?: string;
+    path?: string;
+    assetId?: string;
+    originHint?: string;
+    targetPolicy?: { nsfwPolicy?: "allow" | "deny" | "mark"; sensitiveMarkingSupported?: boolean };
+  }, options?: { signal?: AbortSignal }): Promise<HubImageSafetyDecision>;
+};
+
 export type HubOptions = {
   settings: HubSettings;
   save?: (settings: HubSettings) => Promise<void>;
@@ -135,6 +157,8 @@ export type HubOptions = {
   random?: () => number;
   /** 父插件可选媒体服务：ASR（transcribe）与 TTS（synthesize）；由宿主可选服务绑定注入。 */
   media?: HubMediaServices;
+  /** 内核图片安全服务：出站图片闸门（旧宿主缺失时按原行为放行）。 */
+  imageSafety?: HubImageSafety | null;
   /** 长回复转图片渲染函数（测试可注入；默认使用内置文字转 PNG 渲染器）。 */
   renderImage?: (text: string) => Buffer[];
   /** 策略保存后通知子插件重新读取 permission；缺省不通知。 */
@@ -147,6 +171,7 @@ export class Hub {
   #logger: Logger | undefined;
   #now: () => number;
   #media: HubMediaServices | undefined;
+  #imageSafety: HubImageSafety | null | undefined;
   #renderImage: ((text: string) => Buffer[]) | undefined;
   #onPolicyChanged: ((channels: ChannelId[]) => void) | undefined;
   #router: ChannelRouter;
@@ -191,6 +216,7 @@ export class Hub {
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
     this.#media = options.media;
+    this.#imageSafety = options.imageSafety;
     this.#renderImage = options.renderImage;
     this.#onPolicyChanged = options.onPolicyChanged;
     this.#router = new ChannelRouter({ now: this.#now, random: options.random });
@@ -947,6 +973,64 @@ export class Hub {
     return this.#muteView(entry, now);
   }
 
+  #decodeHubImage(image: HubOutboundImage): Uint8Array | null {
+    try {
+      const bytes = Buffer.from(String(image.base64 || ""), "base64");
+      return bytes.length ? new Uint8Array(bytes) : null;
+    } catch { return null; }
+  }
+
+  /** 单张出站图片安全闸门。旧宿主没有内核 imageSafety 服务时按原行为放行。 */
+  async checkOutboundImage(input: {
+    image: HubOutboundImage;
+    channel: ChannelId;
+    account: string;
+    peer: string;
+    path?: string;
+    originHint?: string;
+    signal?: AbortSignal;
+  }): Promise<HubImageSafetyDecision> {
+    const bytes = this.#decodeHubImage(input.image);
+    if (!bytes) return { allowed: false, reason: "图片内容为空" };
+    if (!this.#imageSafety || typeof this.#imageSafety.checkOutbound !== "function") return { allowed: true };
+    const policy = this.#policyFor(input.channel, input.account);
+    try {
+      return await this.#imageSafety.checkOutbound({
+        bytes,
+        mimeType: input.image.mime,
+        channel: input.channel,
+        peer: input.peer,
+        ...(input.path ? { path: input.path } : {}),
+        ...(input.originHint ? { originHint: input.originHint } : {}),
+        targetPolicy: { nsfwPolicy: policy.nsfwPolicy, sensitiveMarkingSupported: false },
+      }, input.signal ? { signal: input.signal } : {});
+    } catch (error: any) {
+      const isPrivate = String(input.peer || "").startsWith("direct:");
+      if (isPrivate) return { allowed: true, reason: "私聊不限制发送" };
+      return { allowed: false, reason: "图片安全检查失败：" + String(error?.message ?? error).slice(0, 200) };
+    }
+  }
+
+  async #filterOutboundImages(
+    images: HubOutboundImage[],
+    input: Pick<HubOutboundInput, "channel" | "account" | "peer">,
+    originHint?: string,
+  ): Promise<{ images: HubOutboundImage[]; error: string }> {
+    if (!images.length) return { images: [], error: "" };
+    if (!this.#imageSafety || typeof this.#imageSafety.checkOutbound !== "function") return { images, error: "" };
+    const allowed: HubOutboundImage[] = [];
+    const errors: string[] = [];
+    for (const image of images) {
+      const decision = await this.checkOutboundImage({
+        image, channel: input.channel, account: input.account, peer: input.peer,
+        ...(originHint ? { originHint } : {}),
+      });
+      if (decision.allowed) allowed.push(image);
+      else if (decision.reason) errors.push(decision.reason);
+    }
+    return { images: allowed, error: [...new Set(errors)].join("；").slice(0, 300) };
+  }
+
   async prepareOutbound(input: HubOutboundInput): Promise<HubOutboundPlan> {
     const text = stripSourceLabels(typeof input?.text === "string" ? input.text : "");
     if (!CHANNEL_IDS.includes(input?.channel)) return { text };
@@ -955,12 +1039,18 @@ export class Hub {
     const replyMode = this.#consumeReplyMode({ sessionId: input.sessionId, channel: input.channel, account: input.account, peer: input.peer });
     const quoteRequested = this.#consumeReplyQuote({ sessionId: input.sessionId, channel: input.channel, account: input.account, peer: input.peer });
     const noQuoteRequested = this.#consumeNoQuote({ sessionId: input.sessionId, channel: input.channel, account: input.account, peer: input.peer });
-    const queuedImages = this.#consumeOutboundImages({ sessionId: input.sessionId, channel: input.channel, account: input.account, peer: input.peer });
+    let queuedImages = this.#consumeOutboundImages({ sessionId: input.sessionId, channel: input.channel, account: input.account, peer: input.peer });
     // quote=true：Agent 显式要求引用；quote=false：群聊非 @ 触发/关闭 quoteOnMention 的 @ 触发/主动插话默认直发（Agent 显式 quote 优先）。
     const quotePlan = quoteRequested ? { quote: true as const } : noQuoteRequested ? { quote: false as const } : {};
     const effectiveTtsMode = policy.ttsMode === "auto" ? (replyMode === "voice" ? "voice_only" : "off") : policy.ttsMode;
-    if (!text.trim()) return { text, ...(queuedImages.length ? { images: queuedImages } : {}), ...quotePlan };
     let imageError = "";
+    // 出站前再次过安全闸门（覆盖已排队图片；tool 入队时也会先检查一次）。
+    if (queuedImages.length) {
+      const gate = await this.#filterOutboundImages(queuedImages, input);
+      queuedImages = gate.images;
+      if (gate.error) imageError = gate.error;
+    }
+    if (!text.trim()) return { text, ...(queuedImages.length ? { images: queuedImages } : {}), ...(imageError ? { imageError } : {}), ...quotePlan };
     // 长回复转图片：严格超过阈值（按 Unicode 字符数）时转成 PNG；成功则跳过 TTS，避免同时发长语音/长文本刷屏。
     // Agent 主动排队的图片与长回复分页合并（分页优先保留，合计不超过 16 张）。
     if (policy.longReplyToImage) {
@@ -974,14 +1064,21 @@ export class Hub {
             filename: "reply" + (pages.length > 1 ? "-" + String(index + 1) : "") + ".png",
           }));
           if (images.length) {
-            this.#stats.image.converted += 1;
-            this.#stats.image.pages += images.length;
-            return {
-              text: policy.longReplyToImageKeepText ? text : "",
-              images: [...images, ...queuedImages].slice(0, IMAGE_LIMIT_COUNT),
-              imageApplied: true,
-              ...quotePlan,
-            };
+            // 长回复渲染图同样视为生成图，需通过内核图片安全闸门。
+            const gate = await this.#filterOutboundImages(images, input, "generated");
+            if (gate.images.length === images.length) {
+              this.#stats.image.converted += 1;
+              this.#stats.image.pages += images.length;
+              return {
+                text: policy.longReplyToImageKeepText ? text : "",
+                images: [...gate.images, ...queuedImages].slice(0, IMAGE_LIMIT_COUNT),
+                imageApplied: true,
+                ...quotePlan,
+              };
+            }
+            this.#stats.image.failed += 1;
+            imageError = gate.error || "长回复转图片未通过图片安全检查，已回退文本";
+            this.#logger?.warn("长回复转图片未通过图片安全检查，回退文本", { channel: input.channel, error: imageError });
           }
         } catch (error: any) {
           this.#stats.image.failed += 1;

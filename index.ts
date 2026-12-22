@@ -66,6 +66,17 @@ export async function apply(ctx: BaseContext, options: { mediaDir?: string } = {
   // 可选音频服务：「听说读写」omni（听=ASR、说=TTS、读=文件/视频/图片）是唯一提供者，也是旧 zonos / voice 插件的上位替代品。
   // omni 缺失或停用时：出站退化为纯文本，入站音频/文件/视频缓存原始文件路径；不阻塞文本聊天。
   let omni: OmniService | null = null;
+  // 内核图片安全服务：可选读取；旧宿主没有该服务时发送图片行为保持不变。
+  let imageSafety: any = null;
+  try { imageSafety = ctx.get<any>("imageSafety", false) ?? null; }
+  catch { imageSafety = null; }
+  const imageSafetyFacade = {
+    checkOutbound(input: any, options?: any) {
+      const service = imageSafety;
+      if (!service || typeof service.checkOutbound !== "function") return Promise.resolve({ allowed: true });
+      return service.checkOutbound(input, options);
+    },
+  };
 
   const omniFeatureEnabled = async (service: OmniService, feature: "listen" | "speak" | "read"): Promise<boolean> => {
     try {
@@ -186,6 +197,11 @@ export async function apply(ctx: BaseContext, options: { mediaDir?: string } = {
     }
   };
   watch<OmniService>("omni", (service) => { omni = service; });
+  if (typeof ctx.optional === "function") {
+    try {
+      ctx.optional<any>("imageSafety", (binding) => { imageSafety = binding?.service ?? null; });
+    } catch { /* 旧宿主 optional 不支持时使用启动时读取到的服务 */ }
+  }
   const syncCacheSettings = () => {
     const media = hub.settings.media;
     mediaCache.configure({
@@ -208,6 +224,7 @@ export async function apply(ctx: BaseContext, options: { mediaDir?: string } = {
     save: (settings) => ctx.config.save(CONFIG_FILE, settings),
     logger: ctx.logger,
     media,
+    imageSafety: imageSafetyFacade,
     onPolicyChanged: (channels: ChannelId[]) => {
       try { ctx.emit(HUB_EVENT_POLICY_CHANGED, { channels }); }
       catch (error: any) { ctx.logger.warn("广播渠道策略变更失败", { error: String(error?.message ?? error) }); }

@@ -58,7 +58,7 @@ async function resolveImagePath(raw: string, options: ToolOptions): Promise<stri
   return full;
 }
 
-async function loadLocalImage(rawPath: string, options: ToolOptions): Promise<{ bytes: Uint8Array; filename: string }> {
+async function loadLocalImage(rawPath: string, options: ToolOptions): Promise<{ bytes: Uint8Array; filename: string; fullPath: string }> {
   const raw = rawPath.trim();
   if (!raw || raw.length > 2000 || raw.includes("\0")) throw new Error("图片路径无效");
   const full = await resolveImagePath(raw, options);
@@ -72,10 +72,10 @@ async function loadLocalImage(rawPath: string, options: ToolOptions): Promise<{ 
   catch { throw new Error("读取图片失败（" + full + "）"); }
   if (!bytes.length) throw new Error("图片文件为空");
   if (bytes.length > IMAGE_LIMIT_BYTES) throw new Error("图片超过单张 4 MiB 上限");
-  return { bytes, filename: basename(full) };
+  return { bytes, filename: basename(full), fullPath: full };
 }
 
-async function loadUrlImage(rawUrl: string, options: ToolOptions): Promise<{ bytes: Uint8Array; filename: string }> {
+async function loadUrlImage(rawUrl: string, options: ToolOptions): Promise<{ bytes: Uint8Array; filename: string; fullPath?: undefined }> {
   const url = rawUrl.trim();
   if (!url) throw new Error("图片地址为空");
   let parsed: URL;
@@ -262,8 +262,16 @@ export function registerTools(ctx: BaseContext, hub: Hub, options: ToolOptions =
       const mime = sniffImage(loaded.bytes);
       if (!mime) throw new Error("不支持的图片格式（仅接受 PNG / JPEG / WebP）");
       const filename = safeFilename(loaded.filename, mime);
+      const image = { mime, base64: Buffer.from(loaded.bytes).toString("base64"), filename };
+      // 内核图片安全闸门：公共渠道按图片状态与目标平台策略裁决；私聊允许。
+      const decision = await hub.checkOutboundImage({
+        image, channel, account, peer,
+        ...(loaded.fullPath ? { path: loaded.fullPath } : {}),
+        ...(session?.signal ? { signal: session.signal } : {}),
+      });
+      if (!decision.allowed) throw new Error(decision.reason || "图片未通过安全校验，禁止发送到公共渠道");
       const queued = hub.queueOutboundImage({
-        image: { mime, base64: Buffer.from(loaded.bytes).toString("base64"), filename },
+        image,
         bytes: loaded.bytes.length,
         sessionId, channel, account, peer,
       });
