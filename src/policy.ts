@@ -60,6 +60,7 @@ export type NormalizedEvent = {
   conversationId: string;
   senderId: string;
   senderName: string;
+  senderRole?: "owner" | "admin" | "member";
   messageId: string;
   text: string;
   mentioned: boolean;
@@ -87,6 +88,7 @@ export function normalizeEvent(raw: unknown, channelIds: readonly ChannelId[]): 
   const senderName = typeof event.senderName === "string"
     ? event.senderName.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)
     : "";
+  const senderRole = event.senderRole === "owner" || event.senderRole === "admin" || event.senderRole === "member" ? event.senderRole : undefined;
   const timestamp = Number.isFinite(Number(event.timestamp)) && Number(event.timestamp) > 0 ? Number(event.timestamp) : Date.now();
   const mentioned = event.mentioned === true;
   const atMentioned = event.atMentioned === true || (event.atMentioned === undefined && mentioned);
@@ -97,6 +99,7 @@ export function normalizeEvent(raw: unknown, channelIds: readonly ChannelId[]): 
     conversationId,
     senderId,
     senderName,
+    ...(senderRole ? { senderRole } : {}),
     messageId,
     text,
     mentioned,

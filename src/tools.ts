@@ -114,6 +114,8 @@ type RegisteredTool = {
   description: string;
   schema: Record<string, unknown>;
   danger?: "safe" | "ask" | "full";
+  requiredCapabilities?: string[];
+  requiredRole?: "admin" | "owner";
   run(args: any, session?: any): unknown | Promise<unknown>;
 };
 
@@ -217,6 +219,7 @@ export function registerTools(ctx: BaseContext, hub: Hub, options: ToolOptions =
       additionalProperties: false,
     },
     danger: "safe",
+    requiredCapabilities: ["group.moderate"],
     async run(args: any, session?: any) {
       const { channel, account, peer } = channelSession(session);
       const sender = typeof session?.sender === "string" ? session.sender.trim().slice(0, 200) : "";

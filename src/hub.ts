@@ -545,6 +545,7 @@ export class Hub {
         peer,
         sender: event.senderId,
         ...(senderProfile ? { senderProfile } : {}),
+        ...(event.senderRole ? { senderRole: event.senderRole } : {}),
         messageId: event.messageId,
         text,
       },

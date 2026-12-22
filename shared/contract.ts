@@ -227,6 +227,8 @@ export type HubInboundEvent = {
   conversationId: string;
   senderId: string;
   senderName?: string;
+  /** 平台可信上报的发送者角色（可选）；只能辅助管理员识别，owner 仍由内核绑定决定。 */
+  senderRole?: "owner" | "admin" | "member";
   messageId: string;
   text: string;
   /** 群聊里这条消息是否明确 @ 了机器人、回复/引用了机器人消息，或开头称呼机器人名称；单聊忽略。 */
