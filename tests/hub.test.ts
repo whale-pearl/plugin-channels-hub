@@ -1660,3 +1660,25 @@ test("工具预期错误不向宿主抛出：只返回 {ok:false,error}，之后
   const after = await findTool("channels_hub_status").run({}, webSession) as any;
   assert.equal(after.stats.dispatched, 0);
 });
+
+test("渠道/账号策略管理员 ID 在派发消息中标记 senderRole=admin；普通成员不标记，平台 owner 标记不被覆盖", async () => {
+  const hub = new Hub({ settings: settingsWith({ admins: ["admin1"] }), now: () => NOW });
+  const admin = await hub.ingest(event({ senderId: "admin1", messageId: "adm-1", kind: "group", conversationId: "g1", mentioned: true, atMentioned: true }));
+  assert.equal(admin.action, "dispatch");
+  if (admin.action === "dispatch") assert.equal(admin.message.senderRole, "admin");
+  const member = await hub.ingest(event({ senderId: "member1", messageId: "mem-1", kind: "group", conversationId: "g1", mentioned: true, atMentioned: true }));
+  assert.equal(member.action, "dispatch");
+  if (member.action === "dispatch") assert.equal(member.message.senderRole, undefined);
+
+  const custom = settingsWith({ admins: [] });
+  custom.accounts.qq = { acc: { ...custom.channels.qq, admins: ["account-admin"] } };
+  const hub2 = new Hub({ settings: custom, now: () => NOW });
+  const accountAdmin = await hub2.ingest(event({ senderId: "account-admin", messageId: "acc-1" }));
+  assert.equal(accountAdmin.action, "dispatch");
+  if (accountAdmin.action === "dispatch") assert.equal(accountAdmin.message.senderRole, "admin");
+
+  const hub3 = new Hub({ settings: settingsWith({ admins: ["admin1"] }), now: () => NOW });
+  const owner = await hub3.ingest(event({ senderId: "admin1", messageId: "own-1", senderRole: "owner" }));
+  assert.equal(owner.action, "dispatch");
+  if (owner.action === "dispatch") assert.equal(owner.message.senderRole, "owner");
+});

@@ -532,6 +532,11 @@ export class Hub {
       preview: safePreview(processedText || event.text, 60),
     });
     const senderProfile = event.senderName ? { nickname: event.senderName } : undefined;
+    // 渠道/账号策略 admins 列表中的管理员 ID：确保在派发消息中标记 senderRole=admin，
+    // 让持有该渠道账号的角色 Agent 能调用管理员级工具与普通群友工具；不覆盖平台可信的 owner 标记。
+    const senderRole = policy.admins.includes(event.senderId) && event.senderRole !== "owner"
+      ? "admin" as const
+      : event.senderRole;
     return {
       action: "dispatch",
       channel: event.channel,
@@ -545,7 +550,7 @@ export class Hub {
         peer,
         sender: event.senderId,
         ...(senderProfile ? { senderProfile } : {}),
-        ...(event.senderRole ? { senderRole: event.senderRole } : {}),
+        ...(senderRole ? { senderRole } : {}),
         messageId: event.messageId,
         text,
       },

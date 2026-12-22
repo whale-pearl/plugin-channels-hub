@@ -255,6 +255,8 @@ export type HubGateMessage = {
   peer: string;
   sender: string;
   senderProfile?: SenderProfile;
+  /** 父插件判定：命中当前渠道/账号策略 admins 的发送者标记为 admin（平台可信上报原值保留）。 */
+  senderRole?: "owner" | "admin" | "member";
   messageId: string;
   text: string;
 };
