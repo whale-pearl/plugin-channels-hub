@@ -1064,21 +1064,15 @@ export class Hub {
             filename: "reply" + (pages.length > 1 ? "-" + String(index + 1) : "") + ".png",
           }));
           if (images.length) {
-            // 长回复渲染图同样视为生成图，需通过内核图片安全闸门。
-            const gate = await this.#filterOutboundImages(images, input, "generated");
-            if (gate.images.length === images.length) {
-              this.#stats.image.converted += 1;
-              this.#stats.image.pages += images.length;
-              return {
-                text: policy.longReplyToImageKeepText ? text : "",
-                images: [...gate.images, ...queuedImages].slice(0, IMAGE_LIMIT_COUNT),
-                imageApplied: true,
-                ...quotePlan,
-              };
-            }
-            this.#stats.image.failed += 1;
-            imageError = gate.error || "长回复转图片未通过图片安全检查，已回退文本";
-            this.#logger?.warn("长回复转图片未通过图片安全检查，回退文本", { channel: input.channel, error: imageError });
+            // 长回复转图片由代码把模型纯文本渲染成 PNG，不进行 NSFW 判断，直接视为安全。
+            this.#stats.image.converted += 1;
+            this.#stats.image.pages += images.length;
+            return {
+              text: policy.longReplyToImageKeepText ? text : "",
+              images: [...images, ...queuedImages].slice(0, IMAGE_LIMIT_COUNT),
+              imageApplied: true,
+              ...quotePlan,
+            };
           }
         } catch (error: any) {
           this.#stats.image.failed += 1;

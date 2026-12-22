@@ -78,6 +78,20 @@ test("channels-hub 出站图片闸门：公共渠道按内核决策拦截/放行
     assert.equal(plan.images, undefined);
     assert.match(plan.imageError ?? "", /禁止发送到公共渠道/);
     assert.equal(plan.text, "配文");
+
+    // 长回复转图片是代码渲染的纯文本 PNG，不做 NSFW 判断，即便图片闸门拒绝普通图片也直接发送。
+    const callsBefore = calls.length;
+    const longHub = new Hub({
+      settings: settingsWith({ ttsMode: "off", longReplyToImage: true, longReplyToImageThreshold: 10, longReplyToImageKeepText: false }),
+      now: () => NOW,
+      imageSafety,
+      renderImage: () => [Buffer.from(PNG_1X1)],
+    });
+    const longPlan = await longHub.prepareOutbound({ channel: "qq", account: "acc", peer: "group:g1:u1", text: "这是一段超过五十个字的模型回复正文".repeat(4) });
+    assert.equal(longPlan.imageApplied, true);
+    assert.equal(longPlan.images?.length, 1);
+    assert.equal(longPlan.imageError, undefined);
+    assert.equal(calls.length, callsBefore, "长回复转图片不应调用内核图片安全闸门");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
