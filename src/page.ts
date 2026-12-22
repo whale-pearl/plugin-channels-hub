@@ -6,13 +6,14 @@
 import {
   CHANNEL_IDS,
   CHANNEL_LABELS,
+  adapterIdFor,
   type ChannelId,
   type ChannelPolicy,
   type HubStatus,
 } from "../shared/contract.ts";
 import { sanitizeAccountId } from "../shared/accounts.ts";
 import type { BaseContext } from "../shared/context.ts";
-import { sanitizeSettings } from "./config.ts";
+import { sanitizeSettings, type HubSettings } from "./config.ts";
 import type { Hub } from "./hub.ts";
 
 export const BASE = "/plugins/channels-hub/";
@@ -159,10 +160,31 @@ function policyControls(
     "<label class=\"inline\"><input id=\"" + id(name) + "\" name=\"" + namePrefix + name + "\" type=\"checkbox\"" +
     (checked ? " checked" : "") + "> " + label + "</label>";
 
-  const listFields = TEXT_LISTS.map((item) =>
-    "<label for=\"" + id(item.key) + "\">" + item.label + "</label><textarea id=\"" + id(item.key) + "\" name=\"" + namePrefix + item.key +
-    "\" placeholder=\"" + escapeHtml(item.placeholder) + "\">" + escapeHtml(listText(policy[item.key])) + "</textarea>" +
-    "<p class=\"hint\">" + escapeHtml(item.hint) + "</p>").join("");
+  const ownerOptions: Array<[string, string]> = [["", "未设置（不绑定渠道 Owner）"]];
+  const seenAdmins = new Set<string>();
+  for (const admin of policy.admins) {
+    if (typeof admin !== "string" || !admin || seenAdmins.has(admin)) continue;
+    seenAdmins.add(admin);
+    ownerOptions.push([admin, admin]);
+  }
+  if (policy.owner && !seenAdmins.has(policy.owner)) ownerOptions.push([policy.owner, policy.owner + "（当前配置，不在管理员列表）"]);
+  const ownerField = [
+    "<div>",
+    "<label for=\"", id("owner"), "\">Owner（从管理员 ID 中选择）</label>",
+    "<select id=\"", id("owner"), "\" name=\"", namePrefix, "owner\" data-owner-admins=\"", id("admins"), "\">",
+    ownerOptions.map(([optionValue, label]) =>
+      "<option value=\"" + escapeHtml(optionValue) + "\"" + (policy.owner === optionValue ? " selected" : "") + ">" + escapeHtml(label) + "</option>").join(""),
+    "</select>",
+    "<p class=\"hint\">从上方「管理员」列表里选择一个平台用户 ID 作为本渠道/账号的 Owner；保存后同步到宿主内核身份服务，该用户的消息按 Owner 身份处理。Owner 唯一且只能由人类持有，Agent 与插件不能成为 Owner；留空表示不绑定。</p>",
+    "</div>",
+  ].join("");
+
+  const listFields = TEXT_LISTS.map((item) => {
+    const field = "<label for=\"" + id(item.key) + "\">" + item.label + "</label><textarea id=\"" + id(item.key) + "\" name=\"" + namePrefix + item.key +
+      "\" placeholder=\"" + escapeHtml(item.placeholder) + "\">" + escapeHtml(listText(policy[item.key])) + "</textarea>" +
+      "<p class=\"hint\">" + escapeHtml(item.hint) + "</p>";
+    return item.key === "admins" ? field + ownerField : field;
+  }).join("");
 
   return [
     "<div class=\"grid\">",
@@ -335,6 +357,20 @@ function scriptFor(status: HubStatus): string {
     "const $ = (id) => document.getElementById(id);",
     "const esc = (value) => String(value == null ? '' : value).replace(/[&<>\"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[ch]));",
     "const lines = (value) => String(value || '').split(/\\r?\\n/).map((s) => s.trim()).filter(Boolean);",
+    "function refreshOwnerOptions(adminsEl) {",
+    "  const ownerEl = $(adminsEl.id.replace(/_admins$/, '_owner'));",
+    "  if (!ownerEl) return;",
+    "  const prev = ownerEl.value;",
+    "  const ids = Array.from(new Set(lines(adminsEl.value)));",
+    "  const option = (value, label) => { const el = document.createElement('option'); el.value = value; el.textContent = label; return el; };",
+    "  ownerEl.replaceChildren(option('', '未设置（不绑定渠道 Owner）'));",
+    "  for (const id of ids) ownerEl.appendChild(option(id, id));",
+    "  ownerEl.value = ids.includes(prev) ? prev : '';",
+    "}",
+    "document.addEventListener('input', (event) => {",
+    "  const target = event.target;",
+    "  if (target && target.id && target.id.endsWith('_admins')) refreshOwnerOptions(target);",
+    "});",
     "async function api(path, body) {",
     "  try {",
     "    const r = await fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });",
@@ -347,7 +383,7 @@ function scriptFor(status: HubStatus): string {
     "  const checked = (name) => { const el = $(ip + '_' + name); return Boolean(el && el.checked); };",
     "  const num = (name) => Number(value(name));",
     "  const item = {",
-    "    enabled: checked('enabled'), permission: value('permission'), persona: value('persona'), ttsMode: value('ttsMode'), nsfwPolicy: value('nsfwPolicy'),",
+    "    enabled: checked('enabled'), permission: value('permission'), persona: value('persona'), ttsMode: value('ttsMode'), nsfwPolicy: value('nsfwPolicy'), owner: value('owner'),",
     "    longReplyToImage: checked('longReplyToImage'), longReplyToImageThreshold: num('longReplyToImageThreshold'), longReplyToImageKeepText: checked('longReplyToImageKeepText'),",
     "    direct: checked('direct'), group: checked('group'), groupRequireMention: checked('groupRequireMention'), quoteOnMention: checked('quoteOnMention'), groupSession: value('groupSession'), followCurrentSession: checked('followCurrentSession'),",
     "    historyCount: num('historyCount'), maxTextChars: num('maxTextChars'),",
@@ -502,7 +538,8 @@ function scriptFor(status: HubStatus): string {
     "  const result = await api('api/config', collect());",
     "  if (!result.ok) { $('saveResult').className = 'hint bad'; $('saveResult').textContent = result.error || '保存失败'; button.disabled = false; return; }",
     "  paintStatus(result.status);",
-    "  $('saveResult').className = 'hint ok'; $('saveResult').textContent = '已保存并通知各子插件。';",
+    "  if (result.ownerSyncError) { $('saveResult').className = 'hint bad'; $('saveResult').textContent = '已保存策略，但同步 Owner 到身份服务失败：' + result.ownerSyncError; button.disabled = false; return; }",
+    "  $('saveResult').className = 'hint ok'; $('saveResult').textContent = result.ownerSynced ? '已保存并通知各子插件，Owner 已同步到身份服务。' : '已保存并通知各子插件。';",
     "  button.disabled = false;",
     "});",
     "$('refresh').addEventListener('click', refresh);",
@@ -652,11 +689,43 @@ export function registerHubPage(ctx: BaseContext, hub: Hub): void {
       const personas = await listPersonas(ctx);
       validatePersonas(sanitized, personas);
       const settings = await hub.updateSettings(sanitized);
-      json(res, 200, { ok: true, settings, status: await hub.status() });
+      // 渠道/账号策略里的 Owner 选择同步到宿主内核身份服务（旧宿主无 identity 服务时跳过，保持纯本地策略）。
+      let ownerSynced: boolean | undefined;
+      let ownerSyncError: string | undefined;
+      const identity = ctx.get<any>("identity", false);
+      if (identity && typeof identity.syncChannelOwnerBindings === "function") {
+        try {
+          await identity.syncChannelOwnerBindings({ channels: CHANNEL_IDS.map(adapterIdFor), bindings: channelOwnerBindings(settings) });
+          ownerSynced = true;
+        } catch (error: any) {
+          ownerSynced = false;
+          ownerSyncError = String(error?.message ?? error);
+        }
+      }
+      json(res, 200, {
+        ok: true, settings, status: await hub.status(),
+        ...(ownerSynced !== undefined ? { ownerSynced } : {}),
+        ...(ownerSyncError ? { ownerSyncError } : {}),
+      });
     } catch (error: any) {
       json(res, 400, { ok: false, error: String(error?.message ?? error) });
     }
   });
+}
+
+/** 把各渠道/账号策略里的 owner 选择转成内核 IdentityService 的渠道 owner 绑定（渠道 ID 用宿主适配器 ID，如 hub-qq）。 */
+export function channelOwnerBindings(settings: HubSettings): Array<{ channel: string; account?: string; senderId: string }> {
+  const bindings: Array<{ channel: string; account?: string; senderId: string }> = [];
+  for (const channel of CHANNEL_IDS) {
+    const adapterId = adapterIdFor(channel);
+    const defaultOwner = settings.channels[channel]?.owner;
+    if (typeof defaultOwner === "string" && defaultOwner.trim()) bindings.push({ channel: adapterId, senderId: defaultOwner.trim() });
+    for (const [account, policy] of Object.entries(settings.accounts[channel] ?? {})) {
+      const owner = policy?.owner;
+      if (typeof owner === "string" && owner.trim()) bindings.push({ channel: adapterId, account, senderId: owner.trim() });
+    }
+  }
+  return bindings;
 }
 
 /** 给自动化测试/页面测试导出：把页面提交对象合并进现有策略（不落盘）。 */

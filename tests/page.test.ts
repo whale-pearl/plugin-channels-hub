@@ -311,6 +311,87 @@ test("人格路由与账号级覆盖：设置页渲染已知账号、保存覆�
   assert.match(badAccount.json.error, /账号 ID 无效/);
 });
 
+test("六个渠道的管理员下方都有 Owner 下拉框：选项来自管理员 ID，保存时校验并同步内核身份服务", async () => {
+  const { env, hub } = setup();
+  const syncCalls: any[] = [];
+  env.ctx.provide("identity", {
+    async syncChannelOwnerBindings(input: any) {
+      syncCalls.push(input);
+      return { id: "owner", name: "用户", bindings: input.bindings };
+    },
+  });
+  await hub.updateSettings({
+    channels: {
+      qq: { admins: ["2849257197", "10002"], owner: "2849257197" },
+      telegram: { admins: ["tg-admin"] },
+    },
+  });
+  const page = await callHandler(env.pages[0].handler, { method: "GET" });
+  assert.equal(page.status, 200);
+  // 六类渠道的默认策略都有 owner 下拉框，紧跟管理员文本框
+  for (const channel of ["qq", "qqofficial", "kook", "feishu", "telegram", "discord"]) {
+    assert.ok(page.body.includes(`id="${channel}_owner"`), "缺少 " + channel + " owner 下拉框");
+    assert.ok(page.body.includes(`name="${channel}.owner"`), "缺少 " + channel + " owner 字段名");
+    assert.ok(page.body.includes(`data-owner-admins="${channel}_admins"`), "缺少 " + channel + " owner 与管理员输入框联动");
+  }
+  assert.ok(page.body.includes("Owner（从管理员 ID 中选择）"));
+  assert.match(page.body, /<option value="2849257197" selected>2849257197<\/option>/);
+  assert.ok(page.body.includes("id=\"qq_admins\""));
+  assert.ok(page.body.includes("owner: value('owner')"), "前端提交策略时收集 owner 下拉框");
+  assert.ok(page.body.includes("function refreshOwnerOptions"), "管理员列表变化时刷新 owner 下拉选项");
+  assert.ok(page.body.includes("target.id.endsWith('_admins')"));
+
+  // 账号级覆盖同样有 owner 下拉框
+  await hub.policy("qq", "bot1");
+  const page2 = await callHandler(env.pages[0].handler, { method: "GET" });
+  assert.ok(page2.body.includes("id=\"acct_qq_0_owner\""));
+  assert.ok(page2.body.includes("data-owner-admins=\"acct_qq_0_admins\""));
+
+  const configApi = env.apis.find((api) => api.path === BASE + "api/config")!;
+  // 只能从管理员 ID 里选择：非管理员 ID 会被清空
+  const invalid = await callHandler(configApi.handler, {
+    body: { channels: { qq: { admins: ["2849257197"], owner: "999999" } } },
+  });
+  assert.equal(invalid.json.ok, true);
+  assert.equal(invalid.json.status.policies.qq.owner, "");
+  assert.equal(invalid.json.ownerSynced, true);
+  assert.deepEqual(syncCalls.at(-1).bindings, [], "owner 非管理员被清空，不同步任何渠道绑定");
+  assert.deepEqual(syncCalls.at(-1).channels, ["hub-qq", "hub-qqofficial", "hub-kook", "hub-feishu", "hub-telegram", "hub-discord"]);
+
+  // 保存渠道默认 owner 与账号级覆盖 owner，同步给内核身份服务（由内核写入 owner 绑定）
+  const saved = await callHandler(configApi.handler, {
+    body: {
+      channels: { qq: { admins: ["2849257197"], owner: "2849257197" } },
+      accounts: { qq: { bot1: { admins: ["acct-admin-a", "acct-admin-b"], owner: "acct-admin-b" } } },
+    },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.ok, true);
+  assert.equal(saved.json.ownerSynced, true);
+  assert.equal(saved.json.settings.channels.qq.owner, "2849257197");
+  assert.equal(saved.json.settings.accounts.qq.bot1.owner, "acct-admin-b");
+  // 绑定渠道使用宿主适配器 ID（hub-qq），与 EntityChannels 入口 adapter.id 一致
+  assert.deepEqual(syncCalls.at(-1).bindings, [
+    { channel: "hub-qq", senderId: "2849257197" },
+    { channel: "hub-qq", account: "bot1", senderId: "acct-admin-b" },
+  ]);
+  // 未配置 owner 的渠道不产生绑定
+  assert.equal(hub.policy("discord").owner, "");
+
+  // 同步失败时仍保存策略，但页面能得到错误提示
+  env.ctx.provide("identity", {
+    async syncChannelOwnerBindings() { throw new Error("identity 写入失败"); },
+  });
+  const failedSync = await callHandler(configApi.handler, {
+    body: { channels: { telegram: { admins: ["tg-admin"], owner: "tg-admin" } } },
+  });
+  assert.equal(failedSync.status, 200);
+  assert.equal(failedSync.json.ok, true);
+  assert.equal(failedSync.json.ownerSynced, false);
+  assert.match(failedSync.json.ownerSyncError, /identity 写入失败/);
+  assert.equal(hub.policy("telegram").owner, "tg-admin");
+});
+
 test("页面脚本处理数组字段与权限枚举，提交格式与 mergePolicyInput 一致", async () => {
   const current = sanitizeSettings({});
   const merged = mergePolicyInput(current, { channels: { qq: { permission: "full", ttsMode: "voice_and_text", blockedKeywords: ["a", "b"] } }, media: { readTextFiles: false } });

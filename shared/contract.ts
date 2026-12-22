@@ -97,6 +97,8 @@ export type ChannelPolicy = {
   denyGroups: string[];
   /** 管理员：无视白名单、黑名单与限频。 */
   admins: string[];
+  /** 渠道/账号 Owner：从管理员 ID 中选择的平台用户 ID；保存时同步到宿主内核身份服务的 owner 绑定。空字符串表示未指定。 */
+  owner: string;
   /** 命中任意关键词（忽略大小写）的消息丢弃，不进历史、不进模型。 */
   blockedKeywords: string[];
   /** 文本以任意前缀开头时忽略（例如 #、!）。 */

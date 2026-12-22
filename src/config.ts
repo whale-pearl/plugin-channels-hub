@@ -58,6 +58,7 @@ export const DEFAULT_POLICY: ChannelPolicy = {
   denyUsers: [],
   denyGroups: [],
   admins: [],
+  owner: "",
   blockedKeywords: [],
   ignoredPrefixes: [],
   historyCount: 5,
@@ -193,6 +194,9 @@ export function sanitizePolicy(raw: unknown, fallback: ChannelPolicy = DEFAULT_P
     : flag(source.requireMention, fallback.groupRequireMention);
   const aliasPeer = peerModeAlias(source.peerMode);
   const normalizedGroupSession = groupSessionRaw === "group" || groupSessionRaw === "member" ? groupSessionRaw as GroupSession : (aliasPeer ?? fallback.groupSession);
+  const admins = Array.isArray(source.admins) ? textList(source.admins) : fallback.admins.slice();
+  const ownerRaw = typeof source.owner === "string" ? source.owner.trim() : fallback.owner;
+  const owner = ownerRaw && ownerRaw.length <= 200 && !/[\u0000-\u001f\u007f]/.test(ownerRaw) && admins.includes(ownerRaw) ? ownerRaw : "";
   return {
     enabled: flag(source.enabled, fallback.enabled),
     direct: flag(source.direct, fallback.direct),
@@ -212,7 +216,8 @@ export function sanitizePolicy(raw: unknown, fallback: ChannelPolicy = DEFAULT_P
     allowGroups: listOrAlias(source.allowGroups, whitelistField(source, "groups"), fallback.allowGroups, (list) => textList(list)),
     denyUsers: listOrAlias(source.denyUsers, blacklistField(source, "users"), fallback.denyUsers, (list) => textList(list)),
     denyGroups: listOrAlias(source.denyGroups, blacklistField(source, "groups"), fallback.denyGroups, (list) => textList(list)),
-    admins: Array.isArray(source.admins) ? textList(source.admins) : fallback.admins.slice(),
+    admins,
+    owner,
     blockedKeywords: Array.isArray(source.blockedKeywords) ? keywordList(source.blockedKeywords) : fallback.blockedKeywords.slice(),
     ignoredPrefixes: Array.isArray(source.ignoredPrefixes) ? prefixList(source.ignoredPrefixes) : fallback.ignoredPrefixes.slice(),
     historyCount: whole(source.historyCount, fallback.historyCount, 0, 50),
