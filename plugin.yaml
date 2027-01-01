@@ -1,0 +1,10 @@
+id: channels-hub
+name: 消息渠道中心
+version: 0.1.0
+apiVersion: "1.0.0"
+description: 外挂 Go 二进制插件：独立进程运行 Telegram / QQ / Discord / KOOK / QQ 官方 / 飞书六个渠道连接器与 Hub，经 RPC 与内核消息路由/策略/Agent 及回执事件交互；设置页与配置 API 由宿主核心提供。
+runtime: binary
+executable: bin/wp-plugin-channels-hub
+builtin: true
+console:
+  groupChildren: true

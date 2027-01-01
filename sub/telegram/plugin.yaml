@@ -1,0 +1,9 @@
+id: telegram
+name: Telegram
+version: 0.1.0
+apiVersion: "1.0.0"
+description: channels-hub 独立子插件：独立进程运行 Telegram 连接器，崩溃不影响父插件及其它渠道子插件。
+runtime: binary
+executable: ../../bin/wp-plugin-channel
+builtin: true
+depends: [channels-hub]
